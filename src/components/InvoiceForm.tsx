@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { Plus, Trash2, Send, FileText } from "lucide-react";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 
 interface InvoiceItem {
   id: string;
@@ -11,6 +13,7 @@ interface InvoiceItem {
 }
 
 export default function InvoiceForm() {
+  const [storeName, setStoreName] = useState("AhikoCell");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
@@ -58,42 +61,77 @@ export default function InvoiceForm() {
   };
 
   const validateForm = () => {
-    if (!customerName || !customerPhone || items.some((i) => !i.name)) {
-      alert("Mohon lengkapi semua data (Nama, Nomor WA, dan Nama Barang)!");
+    if (!storeName || !customerName || !customerPhone || items.some((i) => !i.name)) {
+      alert("Mohon lengkapi semua data (Nama Toko, Nama Pelanggan, Nomor WA, dan Nama Barang)!");
       return false;
     }
     return true;
   };
 
-  const generatePDF = async () => {
+  const generatePDF = () => {
     if (!validateForm()) return;
 
     setIsGenerating(true);
     const total = calculateTotal();
 
     try {
-      const response = await fetch("/api/generate-pdf", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customerName,
-          customerPhone,
-          items,
-          total,
-        }),
+      const doc = new jsPDF();
+      
+      // Header
+      doc.setFontSize(20);
+      doc.setFont("helvetica", "bold");
+      doc.text(storeName, 14, 22);
+      
+      doc.setFontSize(10);
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(100);
+      doc.text("INVOICE PESANAN", 14, 30);
+      
+      // Customer Info
+      doc.setTextColor(0);
+      doc.setFontSize(12);
+      doc.text(`Nama Pelanggan: ${customerName}`, 14, 45);
+      doc.text(`Nomor WhatsApp: ${customerPhone}`, 14, 52);
+      doc.text(`Tanggal: ${new Date().toLocaleDateString("id-ID")}`, 14, 59);
+      
+      // Table Data
+      const tableColumn = ["Nama Barang", "Qty", "Harga", "Subtotal"];
+      const tableRows = items.map((item) => [
+        item.name,
+        item.qty.toString(),
+        formatCurrency(item.price),
+        formatCurrency(item.price * item.qty),
+      ]);
+      
+      autoTable(doc, {
+        startY: 70,
+        head: [tableColumn],
+        body: tableRows,
+        theme: "grid",
+        styles: { font: "helvetica" },
+        headStyles: { fillColor: [41, 128, 185] },
       });
       
-      const data = await response.json();
-      if (!data.success) {
-        console.error("Gagal membuat PDF:", data.error);
-        alert("Gagal membuat file PDF invoice di server.");
-      } else {
-        console.log("PDF berhasil dibuat:", data.url);
-        window.open(data.url, "_blank"); // Buka PDF di tab baru
-      }
+      const finalY = (doc as any).lastAutoTable.finalY || 70;
+      
+      // Total
+      doc.setFontSize(14);
+      doc.setFont("helvetica", "bold");
+      doc.text(`Total: ${formatCurrency(total)}`, 14, finalY + 15);
+      
+      // Footer
+      doc.setFontSize(10);
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(100);
+      doc.text(`Terima kasih telah berbelanja di ${storeName}!`, doc.internal.pageSize.getWidth() / 2, finalY + 30, { align: "center" });
+      
+      // Save and open
+      const filename = `Invoice_${customerName.replace(/[^a-zA-Z0-9]/g, "_")}_${Date.now()}.pdf`;
+      doc.save(filename);
+      
     } catch (error) {
-      console.error("Error calling PDF API:", error);
-      alert("Terjadi kesalahan saat memanggil API.");
+      console.error("Error generating PDF:", error);
+      alert("Terjadi kesalahan saat membuat PDF.");
     } finally {
       setIsGenerating(false);
     }
@@ -109,21 +147,26 @@ export default function InvoiceForm() {
       phone = "62" + phone.slice(1);
     }
 
-    let message = `🧾 *INVOICE PESANAN* 🧾\n\n`;
-    message += `Halo *${customerName}*,\nBerikut adalah rincian pesanan Anda:\n\n`;
-    message += `📦 *Daftar Item:*\n`;
+    let message = `INVOICE PESANAN \n`;
+    message += `${storeName}\n`;
+    message += `hai kak, ${customerName}\n\n`;
+    message += ` ────────────────── \n`;
 
     items.forEach((item, index) => {
-      message += `${index + 1}. ${item.name}\n`;
-      message += `   ${item.qty} x ${formatCurrency(item.price)} = ${formatCurrency(
+      if (index === 0) {
+        message += ` Rincian Pesanan: ${index + 1}. ${item.name}\n`;
+      } else {
+        message += `                  ${index + 1}. ${item.name}\n`;
+      }
+      message += `> ${item.qty} x ${formatCurrency(item.price)} = ${formatCurrency(
         item.qty * item.price
-      )}\n\n`;
+      )}\n`;
     });
 
-    message += `-----------------------------------\n`;
-    message += `💰 *TOTAL: ${formatCurrency(total)}*\n`;
-    message += `-----------------------------------\n\n`;
-    message += `Terima kasih telah berbelanja di *AhikoCell*!`;
+    message += ` ────────────────── \n\n`;
+    message += `TOTAL BAYAR: ${formatCurrency(total)}\n\n`;
+    message += ` ────────────────── \n`;
+    message += `Terima kasih telah berbelanja di ${storeName}`;
 
     const encodedMessage = encodeURIComponent(message);
     const waUrl = `https://wa.me/${phone}?text=${encodedMessage}`;
@@ -134,10 +177,20 @@ export default function InvoiceForm() {
   return (
     <div className="w-full max-w-4xl mx-auto p-6 md:p-8 bg-white/70 backdrop-blur-md rounded-3xl shadow-xl border border-gray-100">
       <div className="mb-8 border-b border-gray-200 pb-6">
-        <h2 className="text-2xl font-bold text-gray-800 tracking-tight">Detail Pelanggan</h2>
-        <p className="text-gray-500 text-sm mt-1">Masukkan informasi pelanggan yang akan menerima invoice.</p>
+        <h2 className="text-2xl font-bold text-gray-800 tracking-tight">Informasi Umum</h2>
+        <p className="text-gray-500 text-sm mt-1">Masukkan nama toko dan informasi pelanggan yang akan menerima invoice.</p>
         
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-gray-700">Nama Toko</label>
+            <input
+              type="text"
+              placeholder="Contoh: Toko Berkah"
+              value={storeName}
+              onChange={(e) => setStoreName(e.target.value)}
+              className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+            />
+          </div>
           <div className="space-y-2">
             <label className="text-sm font-medium text-gray-700">Nama Pelanggan</label>
             <input
